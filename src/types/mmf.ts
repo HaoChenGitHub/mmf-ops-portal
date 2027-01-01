@@ -49,18 +49,53 @@ export interface RoutineTdPosition {
   ratePct?: number;
 }
 
-export type WamChangeBucket = "ON" | "WEEKLY";
+export type WamChangeBucket =
+  | "ON"
+  | "WEEKLY"
+  | "2W"
+  | "1M"
+  | "2M"
+  | "3M"
+  | "4M"
+  | "5M"
+  | "6M"
+  | "9M"
+  | "12M"
+  | "BROKEN";
+
+export interface WamBucketDef {
+  bucket: WamChangeBucket;
+  label: string;
+  shortLabel: string;
+  days: number;
+}
+
+export const WAM_BUCKET_DEFS: WamBucketDef[] = [
+  { bucket: "ON", label: "O/N TD (×1天)", shortLabel: "O/N", days: 1 },
+  { bucket: "WEEKLY", label: "Weekly TD (×7天)", shortLabel: "1W", days: 7 },
+  { bucket: "2W", label: "2W TD (×14天)", shortLabel: "2W", days: 14 },
+  { bucket: "1M", label: "1M TD (×30天)", shortLabel: "1M", days: 30 },
+  { bucket: "2M", label: "2M TD (×60天)", shortLabel: "2M", days: 60 },
+  { bucket: "3M", label: "3M TD (×90天)", shortLabel: "3M", days: 90 },
+  { bucket: "4M", label: "4M TD (×120天)", shortLabel: "4M", days: 120 },
+  { bucket: "5M", label: "5M TD (×150天)", shortLabel: "5M", days: 150 },
+  { bucket: "6M", label: "6M TD (×180天)", shortLabel: "6M", days: 180 },
+  { bucket: "9M", label: "9M TD (×270天)", shortLabel: "9M", days: 270 },
+  { bucket: "12M", label: "12M TD (×360天)", shortLabel: "12M", days: 360 },
+  { bucket: "BROKEN", label: "Broken Day (自定义)", shortLabel: "Broken", days: 45 },
+];
 
 export interface WamMarginalChangeItem {
   id: string;
-  bucket: WamChangeBucket; // "ON" (weight 1d) | "WEEKLY" (weight 7d)
+  bucket: WamChangeBucket;
   issuer: string;
   changeAmount: number; // Positive (+) = upsize/add TD, Negative (-) = downsize/reduce TD
+  customDays?: number; // Used when bucket === "BROKEN"
 }
 
 export interface WamMarginalItemResult {
   item: WamMarginalChangeItem;
-  weightDays: 1 | 7;
+  weightDays: number;
   pctOfNav: number;
   wamDeltaDays: number;
 }
@@ -71,6 +106,8 @@ export interface WamMarginalSummary {
   onWamDeltaDays: number;
   weeklyNetAmount: number;
   weeklyWamDeltaDays: number;
+  termAndBrokenNetAmount: number;
+  termAndBrokenWamDeltaDays: number;
   totalNetAmount: number;
   totalWamDeltaDays: number;
   baseWamDays: number;

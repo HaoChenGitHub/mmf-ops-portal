@@ -2,7 +2,13 @@
 
 import React, { useMemo } from "react";
 import { Calculator, Plus, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
-import { FundProfile, WamChangeBucket, WamMarginalChangeItem } from "@/types/mmf";
+import {
+  FundProfile,
+  TenorCode,
+  WAM_BUCKET_DEFS,
+  WamChangeBucket,
+  WamMarginalChangeItem,
+} from "@/types/mmf";
 import { calculateWamMarginalImpact } from "@/lib/horizonEngine";
 import { formatCurrency, formatDays, formatPct } from "@/lib/formatters";
 import { StatusPill } from "./HorizonProFormaView";
@@ -15,6 +21,24 @@ interface WamMarginalCalculatorProps {
 function formatSignedDays(val: number): string {
   const sign = val > 0 ? "+" : "";
   return `${sign}${val.toFixed(4)}d`;
+}
+
+function mapDealTenorToWamBucket(tenor: TenorCode): WamChangeBucket {
+  if (tenor === "O/N" || tenor === "T/N") return "ON";
+  if (tenor === "1W") return "WEEKLY";
+  if (tenor === "2W") return "2W";
+  if (tenor === "1M") return "1M";
+  if (tenor === "2M") return "2M";
+  if (tenor === "3M") return "3M";
+  if (tenor === "6M") return "6M";
+  return "BROKEN";
+}
+
+function bucketBadgeClass(bucket: WamChangeBucket): string {
+  if (bucket === "ON") return "border-blue-200 bg-blue-50 text-blue-700";
+  if (bucket === "WEEKLY") return "border-indigo-200 bg-indigo-50 text-indigo-700";
+  if (bucket === "BROKEN") return "border-purple-200 bg-purple-50 text-purple-700";
+  return "border-teal-200 bg-teal-50 text-teal-800";
 }
 
 export default function WamMarginalCalculator({
@@ -50,18 +74,32 @@ export default function WamMarginalCalculator({
   };
 
   const handleAddRow = (bucket: WamChangeBucket) => {
+    const def = WAM_BUCKET_DEFS.find((d) => d.bucket === bucket);
     const count = items.filter((i) => i.bucket === bucket).length + 1;
     const nextItem: WamMarginalChangeItem = {
       id: `wam-${bucket.toLowerCase()}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
       bucket,
-      issuer: bucket === "ON" ? `O/N TD #${count}` : `Weekly TD #${count}`,
+      issuer:
+        bucket === "BROKEN"
+          ? `Broken Day TD #${count}`
+          : `${def?.shortLabel ?? bucket} TD #${count}`,
       changeAmount: 0,
+      customDays: bucket === "BROKEN" ? 45 : undefined,
     };
     setItems([...items, nextItem]);
   };
 
   const handleEdit = (id: string, patch: Partial<WamMarginalChangeItem>) => {
-    setItems(items.map((item) => (item.id === id ? { ...item, ...patch } : item)));
+    setItems(
+      items.map((item) => {
+        if (item.id !== id) return item;
+        const next = { ...item, ...patch };
+        if (patch.bucket === "BROKEN" && (next.customDays === undefined || next.customDays <= 0)) {
+          next.customDays = 45;
+        }
+        return next;
+      })
+    );
   };
 
   const handleDelete = (id: string) => {
@@ -87,33 +125,20 @@ export default function WamMarginalCalculator({
 
   const handleSyncFromProForma = () => {
     const synced: WamMarginalChangeItem[] = [];
-    // Prefer granular proposed deals for O/N & 1W if available
-    const onDeals = fund.proposedDeals.filter(
-      (d) => d.proFormaBucket === "dailyTd" && d.amount !== 0
-    );
-    const wkDeals = fund.proposedDeals.filter(
-      (d) => d.proFormaBucket === "weeklyTd" && d.amount !== 0
-    );
+    const activeDeals = fund.proposedDeals.filter((d) => d.amount !== 0);
 
-    if (onDeals.length > 0 || wkDeals.length > 0) {
-      onDeals.forEach((d, idx) => {
+    if (activeDeals.length > 0) {
+      activeDeals.forEach((d, idx) => {
+        const bucket = mapDealTenorToWamBucket(d.tenor);
         synced.push({
-          id: `sync-on-${idx}-${Date.now()}`,
-          bucket: "ON",
-          issuer: `${d.bankName} (Blotter O/N)`,
+          id: `sync-deal-${idx}-${Date.now()}`,
+          bucket,
+          issuer: `${d.bankName} (Blotter ${d.tenor})`,
           changeAmount: d.amount,
-        });
-      });
-      wkDeals.forEach((d, idx) => {
-        synced.push({
-          id: `sync-wk-${idx}-${Date.now()}`,
-          bucket: "WEEKLY",
-          issuer: `${d.bankName} (Blotter 1W)`,
-          changeAmount: d.amount,
+          customDays: bucket === "BROKEN" ? d.tenorDays : undefined,
         });
       });
     } else {
-      // Otherwise pull T+0 Pro Forma Routine Daily & Weekly TD cashflow rows (TD upsize = -cashflow)
       const t0 = fund.horizonDays[0];
       const onChange = -(t0?.routineDailyTdFlow ?? 0);
       const wkChange = -(t0?.routineWeeklyTdFlow ?? 0);
@@ -135,6 +160,8 @@ export default function WamMarginalCalculator({
   };
 
   const stepAmount = fund.currency === "HKD" ? 10_000_000 : 1_000_000;
+  const shortLiqNetAmt = result.onNetAmount + result.weeklyNetAmount;
+  const shortLiqWamDelta = result.onWamDeltaDays + result.weeklyWamDeltaDays;
 
   return (
     <section className="print-break-inside-avoid overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
@@ -144,11 +171,11 @@ export default function WamMarginalCalculator({
           <div className="flex items-center gap-2">
             <Calculator className="h-4 w-4 text-blue-600" />
             <h3 className="text-sm font-semibold text-slate-900">
-              总 WAM 边际变化测算（O/N TD &amp; Weekly TD）
+              总 WAM 边际变化测算（全期限 TD &amp; Broken Day）
             </h3>
           </div>
           <p className="mt-0.5 text-[11px] text-slate-500">
-            公式：O/N 变动 = (变动值 ÷ NAV) × 1天 ｜ Weekly 变动 = (变动值 ÷ NAV) × 7天 ｜ 增配填正数 (+)，缩量填负数 (-)
+            公式：(变动值 ÷ NAV) × 期限天数（O/N×1 · 1W×7 · 2W×14 · 1M×30 · 2M×60 · 3M×90 · 4M×120 · 5M×150 · 6M×180 · 9M×270 · 12M×360 · Broken Day 自定义）
           </p>
         </div>
 
@@ -156,7 +183,7 @@ export default function WamMarginalCalculator({
           <button
             type="button"
             onClick={handleSyncFromProForma}
-            title="从 T+0 Pro Forma 或 Blotter 同步 O/N 与 Weekly TD 变动"
+            title="从当前 Blotter 或 T+0 Pro Forma 同步各期限 TD 变动"
             className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100"
           >
             <RefreshCw className="h-3 w-3" />
@@ -165,18 +192,34 @@ export default function WamMarginalCalculator({
           <button
             type="button"
             onClick={() => handleAddRow("ON")}
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
           >
             <Plus className="h-3 w-3" />
-            O/N 项
+            O/N
           </button>
           <button
             type="button"
             onClick={() => handleAddRow("WEEKLY")}
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
           >
             <Plus className="h-3 w-3" />
-            Weekly 项
+            Weekly
+          </button>
+          <button
+            type="button"
+            onClick={() => handleAddRow("1M")}
+            className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50/70 px-2 py-1.5 text-xs font-medium text-teal-800 hover:bg-teal-100/70"
+          >
+            <Plus className="h-3 w-3" />
+            固定期限
+          </button>
+          <button
+            type="button"
+            onClick={() => handleAddRow("BROKEN")}
+            className="inline-flex items-center gap-1 rounded-lg border border-purple-200 bg-purple-50/70 px-2 py-1.5 text-xs font-medium text-purple-700 hover:bg-purple-100/70"
+          >
+            <Plus className="h-3 w-3" />
+            Broken Day
           </button>
           <button
             type="button"
@@ -194,10 +237,11 @@ export default function WamMarginalCalculator({
         <table className="w-full text-left text-xs">
           <thead className="border-b border-slate-200 bg-slate-50/50 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
             <tr>
-              <th className="px-4 py-2">TD 类型 / 权重</th>
-              <th className="px-4 py-2">发行人 / 说明</th>
-              <th className="px-4 py-2 text-right">变动值 ({fund.currency})</th>
-              <th className="px-4 py-2 text-right">占 NAV 比例</th>
+              <th className="px-4 py-2">TD 期限类型</th>
+              <th className="px-3 py-2 text-center">天数权重</th>
+              <th className="px-3 py-2">发行人 / 说明</th>
+              <th className="px-3 py-2 text-right">变动值 ({fund.currency})</th>
+              <th className="px-3 py-2 text-right">占 NAV</th>
               <th className="px-4 py-2 text-right">WAM 边际变化</th>
               <th className="no-print w-9 px-2 py-2" />
             </tr>
@@ -205,8 +249,8 @@ export default function WamMarginalCalculator({
           <tbody className="divide-y divide-slate-100">
             {result.items.length === 0 ? (
               <tr>
-                <td colSpan={6} className="px-4 py-5 text-center text-slate-400">
-                  点击上方「+ O/N 项」或「+ Weekly 项」添加测算条目。
+                <td colSpan={7} className="px-4 py-5 text-center text-slate-400">
+                  点击上方按钮添加固定期限 TD 或 Broken Day 自定义天数条目。
                 </td>
               </tr>
             ) : (
@@ -218,26 +262,50 @@ export default function WamMarginalCalculator({
                       onChange={(e) =>
                         handleEdit(item.id, { bucket: e.target.value as WamChangeBucket })
                       }
-                      className={`rounded-md border px-2 py-1 text-[11px] font-semibold focus:outline-none ${
-                        item.bucket === "ON"
-                          ? "border-blue-200 bg-blue-50 text-blue-700"
-                          : "border-indigo-200 bg-indigo-50 text-indigo-700"
-                      }`}
+                      className={`rounded-md border px-2 py-1 text-[11px] font-semibold focus:outline-none ${bucketBadgeClass(item.bucket)}`}
                     >
-                      <option value="ON">O/N TD (×1)</option>
-                      <option value="WEEKLY">Weekly TD (×7)</option>
+                      {WAM_BUCKET_DEFS.map((def) => (
+                        <option key={def.bucket} value={def.bucket}>
+                          {def.label}
+                        </option>
+                      ))}
                     </select>
                   </td>
-                  <td className="px-4 py-2">
+                  <td className="px-3 py-2 text-center">
+                    {item.bucket === "BROKEN" ? (
+                      <div className="inline-flex items-center gap-1">
+                        <input
+                          type="number"
+                          min={0}
+                          max={397}
+                          step={1}
+                          value={item.customDays ?? ""}
+                          placeholder="天数"
+                          onChange={(e) =>
+                            handleEdit(item.id, {
+                              customDays: Math.max(0, Number(e.target.value) || 0),
+                            })
+                          }
+                          className="font-mono-tabular w-16 rounded border border-purple-300 bg-purple-50/40 px-1.5 py-0.5 text-center text-xs font-semibold text-purple-800 focus:border-purple-500 focus:bg-white focus:outline-none"
+                        />
+                        <span className="text-[10px] text-purple-600">天</span>
+                      </div>
+                    ) : (
+                      <span className="font-mono-tabular rounded bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+                        ×{weightDays}天
+                      </span>
+                    )}
+                  </td>
+                  <td className="px-3 py-2">
                     <input
                       type="text"
                       value={item.issuer}
                       onChange={(e) => handleEdit(item.id, { issuer: e.target.value })}
-                      className="w-44 rounded border border-transparent bg-transparent px-1.5 py-0.5 font-medium text-slate-900 hover:border-slate-300 focus:border-blue-500 focus:bg-white focus:outline-none"
+                      className="w-36 rounded border border-transparent bg-transparent px-1.5 py-0.5 font-medium text-slate-900 hover:border-slate-300 focus:border-blue-500 focus:bg-white focus:outline-none"
                     />
                   </td>
-                  <td className="px-4 py-2 text-right">
-                    <div className="flex items-center justify-end gap-2">
+                  <td className="px-3 py-2 text-right">
+                    <div className="flex items-center justify-end gap-1.5">
                       <input
                         type="number"
                         step={stepAmount}
@@ -246,7 +314,7 @@ export default function WamMarginalCalculator({
                         onChange={(e) =>
                           handleEdit(item.id, { changeAmount: Number(e.target.value) || 0 })
                         }
-                        className={`font-mono-tabular w-36 rounded border px-2 py-1 text-right font-semibold focus:border-blue-500 focus:bg-white focus:outline-none ${
+                        className={`font-mono-tabular w-32 rounded border px-2 py-1 text-right font-semibold focus:border-blue-500 focus:bg-white focus:outline-none ${
                           item.changeAmount > 0
                             ? "border-blue-200 bg-blue-50/40 text-blue-800"
                             : item.changeAmount < 0
@@ -254,17 +322,16 @@ export default function WamMarginalCalculator({
                               : "border-slate-200 bg-white text-slate-700"
                         }`}
                       />
-                      <span className="font-mono-tabular hidden w-16 text-right text-[10px] text-slate-400 sm:inline-block">
+                      <span className="font-mono-tabular hidden w-14 text-right text-[10px] text-slate-400 sm:inline-block">
                         {item.changeAmount === 0
                           ? "0.00M"
                           : `${item.changeAmount > 0 ? "+" : ""}${(item.changeAmount / 1_000_000).toFixed(2)}M`}
                       </span>
                     </div>
                   </td>
-                  <td className="font-mono-tabular px-4 py-2 text-right text-slate-600">
+                  <td className="font-mono-tabular px-3 py-2 text-right text-slate-600">
                     {pctOfNav >= 0 ? "+" : ""}
                     {formatPct(pctOfNav, 2)}
-                    <span className="ml-1 text-[10px] text-slate-400">×{weightDays}</span>
                   </td>
                   <td
                     className={`font-mono-tabular px-4 py-2 text-right font-semibold ${
@@ -293,31 +360,32 @@ export default function WamMarginalCalculator({
         </table>
       </div>
 
-      {/* Summary Strip: O/N Subtotal, Weekly Subtotal, Net Total ΔWAM, Projected WAM */}
+      {/* Summary Strip */}
       <div className="grid grid-cols-2 gap-3 border-t border-slate-200 bg-slate-50/80 px-5 py-3.5 sm:grid-cols-4">
         <div className="rounded-lg border border-slate-200/80 bg-white px-3 py-2">
           <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-            O/N TD 净变动 (×1)
+            O/N &amp; Weekly 净变动
           </div>
           <div className="font-mono-tabular mt-0.5 text-sm font-bold text-slate-900">
-            {formatSignedDays(result.onWamDeltaDays)}
+            {formatSignedDays(shortLiqWamDelta)}
           </div>
           <div className="font-mono-tabular text-[10px] text-slate-500">
-            {result.onNetAmount >= 0 ? "+" : ""}
-            {formatCurrency(result.onNetAmount, fund.currency, true)}
+            {shortLiqNetAmt >= 0 ? "+" : ""}
+            {formatCurrency(shortLiqNetAmt, fund.currency, true)} (O/N{" "}
+            {formatSignedDays(result.onWamDeltaDays)})
           </div>
         </div>
 
         <div className="rounded-lg border border-slate-200/80 bg-white px-3 py-2">
           <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-            Weekly TD 净变动 (×7)
+            2W–12M &amp; Broken Day
           </div>
           <div className="font-mono-tabular mt-0.5 text-sm font-bold text-slate-900">
-            {formatSignedDays(result.weeklyWamDeltaDays)}
+            {formatSignedDays(result.termAndBrokenWamDeltaDays)}
           </div>
           <div className="font-mono-tabular text-[10px] text-slate-500">
-            {result.weeklyNetAmount >= 0 ? "+" : ""}
-            {formatCurrency(result.weeklyNetAmount, fund.currency, true)}
+            {result.termAndBrokenNetAmount >= 0 ? "+" : ""}
+            {formatCurrency(result.termAndBrokenNetAmount, fund.currency, true)}
           </div>
         </div>
 
@@ -337,7 +405,7 @@ export default function WamMarginalCalculator({
             {formatSignedDays(result.totalWamDeltaDays)}
           </div>
           <div className="font-mono-tabular text-[10px] text-blue-700/80">
-            合计净额：{result.totalNetAmount >= 0 ? "+" : ""}
+            全期限净额：{result.totalNetAmount >= 0 ? "+" : ""}
             {formatCurrency(result.totalNetAmount, fund.currency, true)}
           </div>
         </div>

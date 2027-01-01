@@ -171,45 +171,52 @@ describe("Excel & Copy-Paste Data Ingestion", () => {
   });
 });
 
-describe("Total WAM Marginal Change Calculator (O/N ×1 & Weekly ×7)", () => {
-  it("computes individual O/N (Δ/NAV×1) and Weekly (Δ/NAV×7) WAM deltas and net sum accurately", () => {
+describe("Total WAM Marginal Change Calculator (All Fixed Tenors + Broken Day)", () => {
+  it("computes individual O/N, Weekly, 2W-12M, and Broken Day WAM deltas and net sum accurately", () => {
     const { HGUSD } = createMasterTemplateFunds();
-    // NAV = 500,000,000, baseWamDays = 52.0
+    // NAV = 500,000,000 (1% NAV = 5,000,000), baseWamDays = 52.0
     const res = calculateWamMarginalImpact(
       [
-        { id: "1", bucket: "ON", issuer: "Bank Alpha", changeAmount: 25_000_000 }, // +25M/500M * 1 = +0.05d
-        { id: "2", bucket: "ON", issuer: "Bank Beta", changeAmount: -10_000_000 }, // -10M/500M * 1 = -0.02d
-        { id: "3", bucket: "WEEKLY", issuer: "Bank Gamma", changeAmount: 50_000_000 }, // +50M/500M * 7 = +0.70d
-        { id: "4", bucket: "WEEKLY", issuer: "Bank Delta", changeAmount: -20_000_000 }, // -20M/500M * 7 = -0.28d
+        { id: "1", bucket: "ON", issuer: "A", changeAmount: 25_000_000 }, // +5% * 1 = +0.05d
+        { id: "2", bucket: "WEEKLY", issuer: "B", changeAmount: -10_000_000 }, // -2% * 7 = -0.14d
+        { id: "3", bucket: "2W", issuer: "C", changeAmount: 5_000_000 }, // +1% * 14 = +0.14d
+        { id: "4", bucket: "1M", issuer: "D", changeAmount: 5_000_000 }, // +1% * 30 = +0.30d
+        { id: "5", bucket: "2M", issuer: "E", changeAmount: 5_000_000 }, // +1% * 60 = +0.60d
+        { id: "6", bucket: "3M", issuer: "F", changeAmount: 5_000_000 }, // +1% * 90 = +0.90d
+        { id: "7", bucket: "4M", issuer: "G", changeAmount: -5_000_000 }, // -1% * 120 = -1.20d
+        { id: "8", bucket: "5M", issuer: "H", changeAmount: 5_000_000 }, // +1% * 150 = +1.50d
+        { id: "9", bucket: "6M", issuer: "I", changeAmount: -5_000_000 }, // -1% * 180 = -1.80d
+        { id: "10", bucket: "9M", issuer: "J", changeAmount: 5_000_000 }, // +1% * 270 = +2.70d
+        { id: "11", bucket: "12M", issuer: "K", changeAmount: -5_000_000 }, // -1% * 360 = -3.60d
+        { id: "12", bucket: "BROKEN", issuer: "Custom 45d", changeAmount: 10_000_000, customDays: 45 }, // +2% * 45 = +0.90d
       ],
       HGUSD.navTPlus1,
       HGUSD.phoenixWamDays,
       HGUSD.rules
     );
 
-    expect(res.onNetAmount).toBe(15_000_000);
-    expect(res.onWamDeltaDays).toBeCloseTo(0.03, 6);
-    expect(res.weeklyNetAmount).toBe(30_000_000);
-    expect(res.weeklyWamDeltaDays).toBeCloseTo(0.42, 6);
-    // Net total = +0.05 - 0.02 + 0.70 - 0.28 = +0.45d
-    expect(res.totalNetAmount).toBe(45_000_000);
-    expect(res.totalWamDeltaDays).toBeCloseTo(0.45, 6);
-    expect(res.projectedWamDays).toBeCloseTo(52.45, 6);
+    expect(res.onWamDeltaDays).toBeCloseTo(0.05, 6);
+    expect(res.weeklyWamDeltaDays).toBeCloseTo(-0.14, 6);
+    // Term + Broken = 0.14 + 0.30 + 0.60 + 0.90 - 1.20 + 1.50 - 1.80 + 2.70 - 3.60 + 0.90 = +0.44d
+    expect(res.termAndBrokenWamDeltaDays).toBeCloseTo(0.44, 6);
+    // Net total = 0.05 - 0.14 + 0.44 = +0.35d
+    expect(res.totalWamDeltaDays).toBeCloseTo(0.35, 6);
+    expect(res.projectedWamDays).toBeCloseTo(52.35, 6);
     expect(res.status).toBe("pass");
   });
 
   it("flags breach when projected WAM reaches or exceeds 60 days", () => {
     const { HGHKD } = createMasterTemplateFunds();
-    // Base WAM = 59.5d, NAV = 5B, +500M Weekly TD => +0.10 * 7 = +0.70d => 60.20d (breach)
+    // Base WAM = 57.5d, NAV = 5B, +100M Broken Day (150d) => +2% * 150 = +3.00d => 60.50d (breach)
     const res = calculateWamMarginalImpact(
-      [{ id: "w1", bucket: "WEEKLY", issuer: "Bank Zeta", changeAmount: 500_000_000 }],
+      [{ id: "b1", bucket: "BROKEN", issuer: "Bank Zeta", changeAmount: 100_000_000, customDays: 150 }],
       HGHKD.navTPlus1,
-      59.5,
+      57.5,
       HGHKD.rules
     );
 
-    expect(res.totalWamDeltaDays).toBeCloseTo(0.7, 6);
-    expect(res.projectedWamDays).toBeCloseTo(60.2, 6);
+    expect(res.totalWamDeltaDays).toBeCloseTo(3.0, 6);
+    expect(res.projectedWamDays).toBeCloseTo(60.5, 6);
     expect(res.status).toBe("breach");
   });
 });

@@ -8,6 +8,8 @@ import {
   IssuerExposureRow,
   ProposedDeal,
   RegulatoryRules,
+  WAM_BUCKET_DEFS,
+  WamChangeBucket,
   WamMarginalChangeItem,
   WamMarginalSummary,
 } from "@/types/mmf";
@@ -606,11 +608,19 @@ export function syncDealsToHorizonFlows(
   };
 }
 
+export function getWamBucketWeightDays(bucket: WamChangeBucket, customDays?: number): number {
+  if (bucket === "BROKEN") {
+    return Math.max(0, Number(customDays) || 0);
+  }
+  const def = WAM_BUCKET_DEFS.find((d) => d.bucket === bucket);
+  return def ? def.days : 1;
+}
+
 /**
- * Calculates total WAM marginal impact for individual O/N TD and Weekly TD changes:
- * - Each O/N TD change:    (changeAmount / NAV) * 1
- * - Each Weekly TD change: (changeAmount / NAV) * 7
- * - Total WAM marginal change = net sum of all O/N and Weekly TD marginal changes.
+ * Calculates total WAM marginal impact across all fixed tenors (O/N, Weekly, 2W, 1M..12M)
+ * and custom Broken Day TDs:
+ * - Each TD change: (changeAmount / NAV) * weightDays
+ * - Total WAM marginal change = net sum of all fixed + Broken Day marginal changes.
  */
 export function calculateWamMarginalImpact(
   items: WamMarginalChangeItem[],
@@ -624,18 +634,23 @@ export function calculateWamMarginalImpact(
   let onWamDeltaDays = 0;
   let weeklyNetAmount = 0;
   let weeklyWamDeltaDays = 0;
+  let termAndBrokenNetAmount = 0;
+  let termAndBrokenWamDeltaDays = 0;
 
   const computedItems = items.map((item) => {
-    const weightDays: 1 | 7 = item.bucket === "ON" ? 1 : 7;
+    const weightDays = getWamBucketWeightDays(item.bucket, item.customDays);
     const pctOfNav = safeNav > 0 ? (item.changeAmount / safeNav) * 100 : 0;
     const wamDeltaDays = safeNav > 0 ? (item.changeAmount / safeNav) * weightDays : 0;
 
     if (item.bucket === "ON") {
       onNetAmount += item.changeAmount;
       onWamDeltaDays += wamDeltaDays;
-    } else {
+    } else if (item.bucket === "WEEKLY") {
       weeklyNetAmount += item.changeAmount;
       weeklyWamDeltaDays += wamDeltaDays;
+    } else {
+      termAndBrokenNetAmount += item.changeAmount;
+      termAndBrokenWamDeltaDays += wamDeltaDays;
     }
 
     return {
@@ -646,8 +661,8 @@ export function calculateWamMarginalImpact(
     };
   });
 
-  const totalNetAmount = onNetAmount + weeklyNetAmount;
-  const totalWamDeltaDays = onWamDeltaDays + weeklyWamDeltaDays;
+  const totalNetAmount = onNetAmount + weeklyNetAmount + termAndBrokenNetAmount;
+  const totalWamDeltaDays = onWamDeltaDays + weeklyWamDeltaDays + termAndBrokenWamDeltaDays;
   const projectedWamDays = baseWamDays + totalWamDeltaDays;
   const status = evalMaxRuleStatus(projectedWamDays, rules.maxWamDays, rules.amberWamDays);
 
@@ -657,6 +672,8 @@ export function calculateWamMarginalImpact(
     onWamDeltaDays,
     weeklyNetAmount,
     weeklyWamDeltaDays,
+    termAndBrokenNetAmount,
+    termAndBrokenWamDeltaDays,
     totalNetAmount,
     totalWamDeltaDays,
     baseWamDays,
