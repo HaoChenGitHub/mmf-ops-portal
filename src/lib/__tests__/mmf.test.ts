@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { createMasterTemplateFunds } from "@/data/sampleFunds";
-import { evaluateHorizonAndCompliance, syncDealsToHorizonFlows } from "@/lib/horizonEngine";
+import {
+  calculateWamMarginalImpact,
+  evaluateHorizonAndCompliance,
+  syncDealsToHorizonFlows,
+} from "@/lib/horizonEngine";
 import { createManualDeal, optimizeDeposits } from "@/lib/optimizer";
 import {
   mapRowsToCounterparties,
@@ -164,5 +168,48 @@ describe("Excel & Copy-Paste Data Ingestion", () => {
     expect(cps[0].bankName).toBe("Bank Alpha");
     expect(cps[0].maxIssuerPct).toBe(10);
     expect(cps[0].approved).toBe(true);
+  });
+});
+
+describe("Total WAM Marginal Change Calculator (O/N ×1 & Weekly ×7)", () => {
+  it("computes individual O/N (Δ/NAV×1) and Weekly (Δ/NAV×7) WAM deltas and net sum accurately", () => {
+    const { HGUSD } = createMasterTemplateFunds();
+    // NAV = 500,000,000, baseWamDays = 52.0
+    const res = calculateWamMarginalImpact(
+      [
+        { id: "1", bucket: "ON", issuer: "Bank Alpha", changeAmount: 25_000_000 }, // +25M/500M * 1 = +0.05d
+        { id: "2", bucket: "ON", issuer: "Bank Beta", changeAmount: -10_000_000 }, // -10M/500M * 1 = -0.02d
+        { id: "3", bucket: "WEEKLY", issuer: "Bank Gamma", changeAmount: 50_000_000 }, // +50M/500M * 7 = +0.70d
+        { id: "4", bucket: "WEEKLY", issuer: "Bank Delta", changeAmount: -20_000_000 }, // -20M/500M * 7 = -0.28d
+      ],
+      HGUSD.navTPlus1,
+      HGUSD.phoenixWamDays,
+      HGUSD.rules
+    );
+
+    expect(res.onNetAmount).toBe(15_000_000);
+    expect(res.onWamDeltaDays).toBeCloseTo(0.03, 6);
+    expect(res.weeklyNetAmount).toBe(30_000_000);
+    expect(res.weeklyWamDeltaDays).toBeCloseTo(0.42, 6);
+    // Net total = +0.05 - 0.02 + 0.70 - 0.28 = +0.45d
+    expect(res.totalNetAmount).toBe(45_000_000);
+    expect(res.totalWamDeltaDays).toBeCloseTo(0.45, 6);
+    expect(res.projectedWamDays).toBeCloseTo(52.45, 6);
+    expect(res.status).toBe("pass");
+  });
+
+  it("flags breach when projected WAM reaches or exceeds 60 days", () => {
+    const { HGHKD } = createMasterTemplateFunds();
+    // Base WAM = 59.5d, NAV = 5B, +500M Weekly TD => +0.10 * 7 = +0.70d => 60.20d (breach)
+    const res = calculateWamMarginalImpact(
+      [{ id: "w1", bucket: "WEEKLY", issuer: "Bank Zeta", changeAmount: 500_000_000 }],
+      HGHKD.navTPlus1,
+      59.5,
+      HGHKD.rules
+    );
+
+    expect(res.totalWamDeltaDays).toBeCloseTo(0.7, 6);
+    expect(res.projectedWamDays).toBeCloseTo(60.2, 6);
+    expect(res.status).toBe("breach");
   });
 });

@@ -22,6 +22,7 @@ import {
 } from "@/types/mmf";
 import { ImportDatasetType } from "@/lib/excelAndPaste";
 import { formatCurrency, formatDays, formatPct } from "@/lib/formatters";
+import WamMarginalCalculator from "./WamMarginalCalculator";
 
 interface HorizonProFormaViewProps {
   fund: FundProfile;
@@ -723,10 +724,11 @@ export default function HorizonProFormaView({
         </div>
       </section>
 
-      {/* Bottom 2-Column Section: Routine TD Ladder (Cols L-O) + Regulatory "Also Check" */}
+      {/* Bottom 2-Column Section: Routine TD Ladder + WAM Marginal Calculator (Left) & Issuer Check (Right) */}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-        {/* Routine TD Ladder (O/N, T/N, Weekly #1-#3, Long-Dated) */}
-        <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs xl:col-span-8">
+        {/* Left Column: Routine TD Ladder + Total WAM Marginal Change Calculator directly below */}
+        <div className="space-y-6 xl:col-span-8">
+        <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/80 px-5 py-3">
             <div>
               <h3 className="text-sm font-semibold text-slate-900">
@@ -914,6 +916,10 @@ export default function HorizonProFormaView({
             </table>
           </div>
         </section>
+
+        {/* Total WAM Marginal Change Calculator directly below Routine TD Ladder */}
+        <WamMarginalCalculator fund={fund} onUpdateFund={onUpdateFund} />
+        </div>
 
         {/* Right Side: Issuer Exposure Quick Strip (SUMIFS <10%) + "Also Check" Checklist */}
         <section className="space-y-4 xl:col-span-4">

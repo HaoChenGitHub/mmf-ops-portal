@@ -8,6 +8,8 @@ import {
   IssuerExposureRow,
   ProposedDeal,
   RegulatoryRules,
+  WamMarginalChangeItem,
+  WamMarginalSummary,
 } from "@/types/mmf";
 
 export const DEFAULT_MASTER_RULES: RegulatoryRules = {
@@ -601,5 +603,64 @@ export function syncDealsToHorizonFlows(
     ...fund,
     horizonDays: nextHorizon,
     proposedDeals: deals,
+  };
+}
+
+/**
+ * Calculates total WAM marginal impact for individual O/N TD and Weekly TD changes:
+ * - Each O/N TD change:    (changeAmount / NAV) * 1
+ * - Each Weekly TD change: (changeAmount / NAV) * 7
+ * - Total WAM marginal change = net sum of all O/N and Weekly TD marginal changes.
+ */
+export function calculateWamMarginalImpact(
+  items: WamMarginalChangeItem[],
+  nav: number,
+  baseWamDays: number,
+  rules: RegulatoryRules
+): WamMarginalSummary {
+  const safeNav = nav > 0 ? nav : 0;
+
+  let onNetAmount = 0;
+  let onWamDeltaDays = 0;
+  let weeklyNetAmount = 0;
+  let weeklyWamDeltaDays = 0;
+
+  const computedItems = items.map((item) => {
+    const weightDays: 1 | 7 = item.bucket === "ON" ? 1 : 7;
+    const pctOfNav = safeNav > 0 ? (item.changeAmount / safeNav) * 100 : 0;
+    const wamDeltaDays = safeNav > 0 ? (item.changeAmount / safeNav) * weightDays : 0;
+
+    if (item.bucket === "ON") {
+      onNetAmount += item.changeAmount;
+      onWamDeltaDays += wamDeltaDays;
+    } else {
+      weeklyNetAmount += item.changeAmount;
+      weeklyWamDeltaDays += wamDeltaDays;
+    }
+
+    return {
+      item,
+      weightDays,
+      pctOfNav,
+      wamDeltaDays,
+    };
+  });
+
+  const totalNetAmount = onNetAmount + weeklyNetAmount;
+  const totalWamDeltaDays = onWamDeltaDays + weeklyWamDeltaDays;
+  const projectedWamDays = baseWamDays + totalWamDeltaDays;
+  const status = evalMaxRuleStatus(projectedWamDays, rules.maxWamDays, rules.amberWamDays);
+
+  return {
+    items: computedItems,
+    onNetAmount,
+    onWamDeltaDays,
+    weeklyNetAmount,
+    weeklyWamDeltaDays,
+    totalNetAmount,
+    totalWamDeltaDays,
+    baseWamDays,
+    projectedWamDays,
+    status,
   };
 }

@@ -49,6 +49,35 @@ export interface RoutineTdPosition {
   ratePct?: number;
 }
 
+export type WamChangeBucket = "ON" | "WEEKLY";
+
+export interface WamMarginalChangeItem {
+  id: string;
+  bucket: WamChangeBucket; // "ON" (weight 1d) | "WEEKLY" (weight 7d)
+  issuer: string;
+  changeAmount: number; // Positive (+) = upsize/add TD, Negative (-) = downsize/reduce TD
+}
+
+export interface WamMarginalItemResult {
+  item: WamMarginalChangeItem;
+  weightDays: 1 | 7;
+  pctOfNav: number;
+  wamDeltaDays: number;
+}
+
+export interface WamMarginalSummary {
+  items: WamMarginalItemResult[];
+  onNetAmount: number;
+  onWamDeltaDays: number;
+  weeklyNetAmount: number;
+  weeklyWamDeltaDays: number;
+  totalNetAmount: number;
+  totalWamDeltaDays: number;
+  baseWamDays: number;
+  projectedWamDays: number;
+  status: ComplianceStatus;
+}
+
 /**
  * One column in the 8-day horizon strip (Cols C–J of HGHKD / HGUSD).
  */
@@ -148,6 +177,7 @@ export interface FundProfile {
   custodianSweepRatePct: number; // Interest earned on HSBC custodian cash
   horizonDays: HorizonDayInput[]; // 8 columns C..J
   routineTds: RoutineTdPosition[]; // Cols L..O breakdown
+  wamMarginalItems?: WamMarginalChangeItem[]; // Manual / synced O/N & Weekly TD WAM marginal simulator
   counterparties: CounterpartyLimit[];
   rateQuotes: BankRateQuote[];
   rules: RegulatoryRules;
