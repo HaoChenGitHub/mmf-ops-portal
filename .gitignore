@@ -1,0 +1,26 @@
+# Dependencies
+/node_modules
+/.pnp
+.pnp.*
+
+# Next.js build outputs
+/.next/
+/.next-export/
+/out/
+
+# Local env & logs
+.env*.local
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.tsbuildinfo
+next-env.d.ts
+
+# Separate standalone projects & raw master Excel templates
+/peninsula-2027-calendar/
+*.xlsm
+*.xlsx
